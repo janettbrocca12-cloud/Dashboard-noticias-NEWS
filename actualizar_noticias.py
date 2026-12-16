@@ -50,6 +50,66 @@ SOURCES = [
 
 
 
+BANXICO_URL = 'https://www.banxico.org.mx/SieInternet/consultarDirectorioInternetAction.do?sector=6&accion=consultarCuadro&idCuadro=CF102&locale=es'
+SUNAT_URL = 'https://www.sunat.gob.pe/a/txt/tipoCambio.txt'
+
+
+def read_quote_source(url):
+    with urllib.request.urlopen(url, timeout=12) as response:
+        return response.read(1_000_000).decode('latin-1')
+
+
+def quote_date(value):
+    return dt.datetime.strptime(value.strip(), '%d/%m/%Y').date().isoformat()
+
+
+def quote_value(value):
+    value = value.strip()
+    if not re.fullmatch(r'\d+\.\d+', value) or float(value) <= 0:
+        raise ValueError('Cotización inválida')
+    return float(value)
+
+
+def banxico_quote():
+    html = read_quote_source(BANXICO_URL)
+    table = re.search(r'<table\b[^>]*\bid="tablaObservaciones_[^"]*_SF43718"[^>]*>(.*?)</table>', html, re.S)
+    if not table:
+        raise ValueError('No se encontró la serie FIX SF43718')
+    dates = re.findall(r'<th\b[^>]*>\s*(\d{2}/\d{2}/\d{4})\s*</th>', table[1])
+    values = re.findall(r'<td\b[^>]*>\s*([^<]+?)\s*</td>', table[1])
+    if len(dates) != len(values):
+        raise ValueError('Fechas y valores FIX desalineados')
+    quotes = [
+        (quote_date(date), quote_value(value))
+        for date, value in zip(dates, values)
+        if re.fullmatch(r'\d+\.\d+', value.strip())
+    ]
+    date, fix = max(quotes)
+    return {'date': date, 'fix': fix}
+
+
+def sunat_quote():
+    date, buy, sell, _ = read_quote_source(SUNAT_URL).strip().split('|')
+    return {'date': quote_date(date), 'buy': quote_value(buy), 'sell': quote_value(sell)}
+
+
+def exchange_rates(previous):
+    rates = {}
+    for key, fetch in (('mx', banxico_quote), ('pe', sunat_quote)):
+        old = previous.get(key)
+        try:
+            quote = fetch()
+            if not old or quote['date'] >= old['date']:
+                rates[key] = quote
+                continue
+            raise ValueError('La fuente devolvió una fecha anterior a la guardada')
+        except (OSError, ValueError) as exc:
+            print(f'ADVERTENCIA: tipo de cambio {key}: {exc}')
+            if old:
+                rates[key] = {**old, 'cached': True}
+    return rates
+
+
 def get_text(node, name):
     val = node.findtext(name)
     return (val or '').strip()
@@ -76,16 +136,17 @@ def read_feed(url):
 
 def existing():
     if not OUT.exists():
-        return []
+        return {}
     try:
         data = json.loads(OUT.read_text(encoding='utf-8'))
-        return data.get('articles', []) if isinstance(data, dict) else []
+        return data if isinstance(data, dict) else {}
     except (ValueError, OSError):
-        return []
+        return {}
 
 
 def main():
-    cached = existing()
+    previous = existing()
+    cached = previous.get('articles', [])
     by_id = {a.get('id'):a for a in cached if a.get('id')}
     success, errors, added = 0, [], 0
     for category, feed_url, label in SOURCES:
@@ -115,7 +176,8 @@ def main():
     articles = articles[:300]
     payload = {'generated_at':NOW.isoformat().replace('+00:00','Z'), 'status':'ok' if not errors else ('partial' if success else 'error'),
                'sources_ok':success, 'sources_total':len(SOURCES), 'new_articles':added,
-               'errors':errors, 'articles':articles}
+               'errors':errors, 'articles':articles,
+               'exchange_rates':exchange_rates(previous.get('exchange_rates', {}))}
     OUT.write_text(json.dumps(payload, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
     print(f'Feeds OK: {success}/{len(SOURCES)}, nuevos: {added}, artículos: {len(articles)}')
     for e in errors:

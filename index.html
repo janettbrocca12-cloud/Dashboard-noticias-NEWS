@@ -54,6 +54,9 @@
     .hero .primary { color: #082b32; background: var(--turquoise); border-color: var(--turquoise); }
     .hero .primary:hover:enabled { color: #082b32; background: #a4f4e5; }
     .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+    .exchange-rates { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .exchange-rates .metric-value { font-size: clamp(1rem, 2.6vw, 1.5rem); }
+    .exchange-rates .secondary { margin-top: 5px; }
     .metric, .panel, .notice { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); }
     .metric { position: relative; padding: 15px 16px; min-width: 0; border-top: 3px solid var(--accent); }
     .metric-label { color: var(--muted); font-size: .875rem; font-weight: 640; }
@@ -149,6 +152,21 @@
         <div class="metric"><p class="metric-label">Nuevos en la recopilación</p><p id="metric-new" class="metric-value">—</p></div>
         <div class="metric"><p class="metric-label">Fuentes consultadas con éxito</p><p id="metric-sources" class="metric-value">—</p></div>
         <div class="metric"><p class="metric-label">Temas con titulares</p><p id="metric-categories" class="metric-value">—</p></div>
+      </section>
+
+      <section class="metrics exchange-rates mono" aria-label="Tipos de cambio">
+        <div class="metric">
+          <p class="metric-label">México · MXN por USD</p>
+          <p id="rate-mx" class="metric-value">—</p>
+          <p id="rate-mx-date" class="secondary">Sin dato disponible</p>
+          <a href="https://www.banxico.org.mx/SieInternet/consultarDirectorioInternetAction.do?sector=6&amp;accion=consultarCuadro&amp;idCuadro=CF102&amp;locale=es" target="_blank" rel="noopener noreferrer">Banxico · FIX</a>
+        </div>
+        <div class="metric">
+          <p class="metric-label">Perú · PEN por USD</p>
+          <p id="rate-pe" class="metric-value">—</p>
+          <p id="rate-pe-date" class="secondary">Sin dato disponible</p>
+          <a href="https://www.sunat.gob.pe/a/txt/tipoCambio.txt" target="_blank" rel="noopener noreferrer">SUNAT · Compra y venta</a>
+        </div>
       </section>
 
       <section id="notice" class="notice" aria-label="Estado de la recopilación" hidden>
@@ -292,7 +310,19 @@
       setOptions(filters.source, sources.sort(alphabetical.compare));
     }
 
+    const fixNumber = new Intl.NumberFormat('es-MX', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+    const sunatNumber = new Intl.NumberFormat('es-PE', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+
     function renderSummary() {
+      const { mx, pe } = snapshot?.exchange_rates ?? {};
+      const rateDate = quote => quote?.date
+        ? quote.date.split('-').reverse().join('/') + (quote.cached ? ' · último dato guardado' : '')
+        : 'Sin dato disponible';
+      byId('rate-mx').textContent = Number.isFinite(mx?.fix) ? fixNumber.format(mx.fix) : '—';
+      byId('rate-mx-date').textContent = rateDate(mx);
+      byId('rate-pe').textContent = Number.isFinite(pe?.buy) && Number.isFinite(pe?.sell)
+        ? `Compra ${sunatNumber.format(pe.buy)} · Venta ${sunatNumber.format(pe.sell)}` : '—';
+      byId('rate-pe-date').textContent = rateDate(pe);
       byId('collection').textContent = snapshot
         ? formatDate(snapshot.generated_at, 'Sin fecha registrada')
         : loading ? 'Consultando…' : 'No disponible';
